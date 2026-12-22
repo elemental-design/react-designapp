@@ -1,6 +1,30 @@
 # Change Log
 
-This project adheres to [Semantic Versioning](http://semver.org/). Every release, along with the migration instructions, is documented on the Github [Releases](https://github.com/airbnb/react-sketchapp/releases) page.
+This project follows [Semantic Versioning](https://semver.org/).
+
+## Version 0.1.0
+
+### react-designapp and react-figmaapp
+
+- Use `renderToLiveJSON` from `react-designapp/figma` or `react-figmaapp` to create a snapshot for the live Figma plugin. Existing `renderToJSON` calls continue to work offline.
+- Set `incrementalText: true` to update changed text layers in place. The plugin falls back to a full render after a reconnect, a structural change or a failed update. Full rendering remains the default.
+- Give reorderable items a unique `id` or `nativeID` to preserve their identity across edits. Anonymous nodes use their position in the tree.
+- Fragment exports now keep sibling artboards. Figma frames clip content when either overflow axis requests clipping.
+- The main `react-designapp` entry point now uses the Node.js bridge by default. It measures Arial text using glyph widths, so existing labels may wrap differently.
+
+### react-strict-dom-figma
+
+- The first release provides `html` primitives and static `css` helpers for Figma. Views, text, images and form controls forward authored IDs in order of precedence from `id` to `nativeID` to legacy `renderId`.
+
+### Upgrading
+
+Update the packages you use to `0.1.0`. The previous npm ranges `^0.0.1` for `react-designapp` and `^0.0.3` for `react-figmaapp` exclude this release.
+
+For live updates, rebuild and restart the [development plugin](https://github.com/1337bytes/react-designapp/blob/master/docs/figma-live/usage.md). It ships separately from the npm packages. The [trail card example](https://github.com/1337bytes/react-designapp/blob/master/examples/strict-dom-figma/loom-live.tsx) shows how a Strict DOM binding uses `liveLayout` to let Figma wrap text and resize stacks.
+
+---
+
+The entries below belong to the original [react-sketchapp release history](https://github.com/airbnb/react-sketchapp/releases).
 
 ## Version 3.2.6
 

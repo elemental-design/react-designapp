@@ -1,6 +1,6 @@
 {
   "name": "react-strict-dom-figma",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Static React Strict DOM primitives for the react-figmaapp renderer",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

@@ -1,3 +1,5 @@
+import { textUpdates } from './text-updates.mjs';
+
 export const META = 'react-designapp:live';
 export const ROOT = 'react-designapp:root';
 const SVG_CHILD = 'react-designapp:svg-child';
@@ -11,7 +13,7 @@ const hash = (value) => {
   return (h >>> 0).toString(16);
 };
 
-export async function reconcile(figma, snapshot) {
+export async function reconcile(figma, snapshot, previous) {
   const { projectId, rootId, file } = snapshot;
   if (
     snapshot.schemaVersion !== 1 ||
@@ -22,20 +24,46 @@ export async function reconcile(figma, snapshot) {
     throw Error('Invalid live snapshot');
   const scope = JSON.stringify([projectId, rootId]);
   const desired = new Map();
-  function validate(d) {
+  function validate(d, parentAuto = false) {
     if (!d.renderId || desired.has(d.renderId))
       throw Error(`Missing/duplicate renderId: ${d.renderId || d.name}`);
     if (!['FRAME', 'RECTANGLE', 'TEXT', 'VECTOR'].includes(d.type))
       throw Error(`Unsupported node type ${d.type}`);
     if (d.type === 'FRAME' && d.layoutMode !== 'NONE')
-      throw Error('Native auto layout is not supported yet');
+      throw Error('Use liveLayout to opt into native layout');
+    if (d.rectangleCornerRadii !== undefined &&
+        (!['FRAME', 'RECTANGLE'].includes(d.type) || !Array.isArray(d.rectangleCornerRadii) ||
+         d.rectangleCornerRadii.length !== 4 ||
+         !d.rectangleCornerRadii.every(r => Number.isFinite(r) && r >= 0)))
+      throw Error(`Invalid corner radii: ${d.renderId}`);
+    if (d.liveLayout) {
+      const l = d.liveLayout;
+      if ((l.width === 'FILL' || l.height === 'FILL') && !parentAuto)
+        throw Error(`FILL requires an auto-layout parent: ${d.renderId}`);
+      if ((l.width === 'HUG' || l.height === 'HUG') && d.type !== 'TEXT' && !l.mode)
+        throw Error(`HUG requires text or an auto-layout frame: ${d.renderId}`);
+      if (!['FIXED', 'FILL', 'HUG'].includes(l.width) || !['FIXED', 'FILL', 'HUG'].includes(l.height))
+        throw Error(`Invalid live layout sizing: ${d.renderId}`);
+      if (l.mode !== undefined) {
+        if (d.type !== 'FRAME' || !['HORIZONTAL', 'VERTICAL'].includes(l.mode))
+          throw Error(`Invalid live layout mode: ${d.renderId}`);
+        if (!Number.isFinite(l.gap) || !['MIN', 'CENTER', 'MAX', 'SPACE_BETWEEN'].includes(l.primaryAlign) ||
+            !['MIN', 'CENTER', 'MAX', 'BASELINE'].includes(l.counterAlign) ||
+            !['top', 'right', 'bottom', 'left'].every(k => Number.isFinite(l.padding?.[k]) && l.padding[k] >= 0))
+          throw Error(`Invalid live layout spacing/alignment: ${d.renderId}`);
+      }
+      if (l.textAutoResize !== undefined && (d.type !== 'TEXT' || !['HEIGHT', 'WIDTH_AND_HEIGHT', 'NONE'].includes(l.textAutoResize)))
+        throw Error(`Invalid live text sizing: ${d.renderId}`);
+      if (l.positioning !== undefined && !['ABSOLUTE', 'AUTO'].includes(l.positioning))
+        throw Error(`Invalid live layout positioning: ${d.renderId}`);
+    }
     if (!Number.isFinite(d.width) || !Number.isFinite(d.height) || d.width < 0 || d.height < 0)
       throw Error(`Invalid size: ${d.renderId}`);
     if (d.type === 'VECTOR' && !d.svg) throw Error(`Missing SVG: ${d.renderId}`);
     desired.set(d.renderId, d);
-    (d.children || []).forEach(validate);
+    (d.children || []).forEach(child => validate(child, !!d.liveLayout?.mode));
   }
-  file.document.children[0].children.forEach(validate);
+  file.document.children[0].children.forEach(child => validate(child));
   await figma.loadAllPagesAsync();
   const roots = figma.root.findAll((n) => n.getPluginData(ROOT) === scope);
   if (roots.length > 1) throw Error('Duplicate live roots');
@@ -52,7 +80,7 @@ export async function reconcile(figma, snapshot) {
   const diagnostics = [];
   const fonts = await figma.listAvailableFontsAsync();
   const resolved = new Map();
-  async function font(style) {
+  function font(style) {
     const key = JSON.stringify([style.fontFamily, style.fontWeight, style.italic]);
     if (resolved.has(key)) return resolved.get(key);
     const weight = style.fontWeight || 400;
@@ -77,17 +105,29 @@ export async function reconcile(figma, snapshot) {
       diagnostics.push(`Font fallback: ${style.fontFamily} ${weight} → Inter Regular`);
     }
     if (!found) throw Error('Requested font unavailable and Inter Regular fallback missing');
-    await figma.loadFontAsync(found.fontName);
     resolved.set(key, found.fontName);
     return found.fontName;
   }
-  // Load all desired fonts before changing the canvas.
-  for (const d of desired.values())
-    if (d.type === 'TEXT') {
-      await font(d.style);
-      for (const override of Object.values(d.styleOverrideTable || {}))
-        await font({ ...d.style, ...override });
-    }
+  // Resolve the whole revision so a new fallback always gets applied and reported.
+  const facesById = new Map();
+  for (const d of desired.values()) {
+    if (d.type !== 'TEXT') continue;
+    const faces = [font(d.style)];
+    for (const override of Object.values(d.styleOverrideTable || {})) faces.push(font({ ...d.style, ...override }));
+    facesById.set(d.renderId, faces);
+  }
+  const edits = diagnostics.length ? null : textUpdates(snapshot, previous, root, existing);
+  // Figma needs both the old and new faces on edited layers. Each load
+  // crosses the plugin boundary even if the editor already has the font.
+  const required = new Map();
+  for (const [id, faces] of facesById) {
+    if (edits && !edits.has(id)) continue;
+    const node = existing.get(id);
+    const length = node && !node.removed && node.type === 'TEXT' ? node.characters.length : 0;
+    if (length) faces.push(...node.getRangeAllFontNames(0, length));
+    for (const face of faces) required.set(JSON.stringify([face.family, face.style]), face);
+  }
+  await Promise.all(Array.from(required.values(), face => figma.loadFontAsync(face)));
   if (!root) {
     root = figma.createFrame();
     root.name = `Live: ${rootId}`;
@@ -190,13 +230,10 @@ export async function reconcile(figma, snapshot) {
         svgHash,
       }),
     );
-    parent.insertChild(index, node);
+    if (!edits) parent.insertChild(index, node);
     node.name = d.name;
     if (d.type === 'TEXT') {
-      if (node.characters.length)
-        for (const f of node.getRangeAllFontNames(0, node.characters.length))
-          await figma.loadFontAsync(f);
-      node.fontName = await font(d.style);
+      node.fontName = font(d.style);
       node.characters = d.characters;
       node.fontSize = d.style.fontSize;
       node.textAlignHorizontal = d.style.textAlignHorizontal;
@@ -211,7 +248,7 @@ export async function reconcile(figma, snapshot) {
         const o = d.styleOverrideTable[keys[start]];
         if (o) {
           const style = { ...d.style, ...o };
-          node.setRangeFontName(start, end, await font(style));
+          node.setRangeFontName(start, end, font(style));
           node.setRangeFontSize(start, end, style.fontSize);
           node.setRangeLetterSpacing(start, end, {
             unit: 'PIXELS',
@@ -238,20 +275,71 @@ export async function reconcile(figma, snapshot) {
           start = end;
         }
       }
-      if (d.type !== 'TEXT') node.cornerRadius = d.cornerRadius || 0;
+      if (d.type !== 'TEXT') {
+        node.cornerRadius = d.cornerRadius || 0;
+        if (d.rectangleCornerRadii) {
+          [node.topLeftRadius, node.topRightRadius, node.bottomRightRadius, node.bottomLeftRadius] =
+            d.rectangleCornerRadii;
+        }
+      }
     }
+    // Clear native sizing before applying fresh dimensions. resize() resets HUG,
+    // so restore content sizing only after all children/styles are installed.
+    if (d.type === 'FRAME') node.layoutMode = 'NONE';
     node.resize(Math.max(d.width, 0.01), Math.max(d.height, 0.01));
     node.x = d.x;
     node.y = d.y;
     if (d.type === 'FRAME') {
-      node.layoutMode = 'NONE';
+      const l = d.liveLayout;
+      node.layoutMode = l?.mode || 'NONE';
+      if (l?.mode) {
+        node.layoutWrap = 'NO_WRAP';
+        node.itemSpacing = l.gap;
+        node.itemReverseZIndex = false;
+        node.paddingTop = l.padding.top;
+        node.paddingRight = l.padding.right;
+        node.paddingBottom = l.padding.bottom;
+        node.paddingLeft = l.padding.left;
+        node.primaryAxisAlignItems = l.primaryAlign;
+        node.counterAxisAlignItems = l.counterAlign;
+      }
       node.clipsContent = !!d.clipsContent;
       for (let i = 0; i < d.children.length; i++) await apply(d.children[i], node, i);
     }
+    const l = d.liveLayout;
+    const autoParent = parent.type === 'FRAME' && parent.layoutMode !== 'NONE';
+    if (autoParent) {
+      node.layoutPositioning = l?.positioning || 'AUTO';
+      node.layoutGrow = 0;
+      node.layoutAlign = 'INHERIT';
+    }
+    if (l) {
+      if ((l.width === 'FILL' || l.height === 'FILL') && !autoParent)
+        throw Error(`FILL requires an auto-layout parent: ${d.renderId}`);
+      if (d.type === 'TEXT') node.textAutoResize = l.textAutoResize || 'NONE';
+      if (autoParent || l.mode) {
+        // Enabling auto layout and inserting children can recompute dimensions
+        // while Figma still has the previous HUG mode. Restore authored fixed
+        // axes after that recomputation, then reapply HUG/FILL on the other axis.
+        if (l.width === 'FIXED' || l.height === 'FIXED') {
+          node.resize(
+            l.width === 'FIXED' ? Math.max(d.width, 0.01) : node.width,
+            l.height === 'FIXED' ? Math.max(d.height, 0.01) : node.height,
+          );
+        }
+        node.layoutSizingHorizontal = l.width;
+        node.layoutSizingVertical = l.height;
+      }
+    }
     mappings[d.renderId] = node.id;
   }
-  for (let i = 0; i < file.document.children[0].children.length; i++)
-    await apply(file.document.children[0].children[i], root, i);
+  if (edits) {
+    for (const [id, node] of existing) mappings[id] = node.id;
+    for (const id of edits) await apply(desired.get(id), existing.get(id).parent);
+  } else {
+    for (let i = 0; i < file.document.children[0].children.length; i++)
+      await apply(file.document.children[0].children[i], root, i);
+  }
   for (const [id, node] of existing)
     if (!desired.has(id) && !node.removed) {
       preserveForeign(node);
@@ -262,6 +350,7 @@ export async function reconcile(figma, snapshot) {
   return {
     type: 'applied',
     revision: snapshot.revision,
+    ...(snapshot.incrementalText === true && { textUpdates: edits ? edits.size : null }),
     sessionId: snapshot.sessionId,
     rootNodeId: root.id,
     mappings,
@@ -281,6 +370,16 @@ export async function reconcile(figma, snapshot) {
         x: n.x,
         y: n.y,
         characters: n.type === 'TEXT' ? n.characters : undefined,
+        layoutMode: n.type === 'FRAME' ? n.layoutMode : undefined,
+        itemSpacing: n.type === 'FRAME' ? n.itemSpacing : undefined,
+        itemReverseZIndex: n.type === 'FRAME' ? n.itemReverseZIndex : undefined,
+        rectangleCornerRadii: ['FRAME', 'RECTANGLE'].includes(n.type)
+          ? [n.topLeftRadius, n.topRightRadius, n.bottomRightRadius, n.bottomLeftRadius]
+          : undefined,
+        padding: n.type === 'FRAME' ? [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft] : undefined,
+        layoutSizingHorizontal: n.layoutSizingHorizontal,
+        layoutSizingVertical: n.layoutSizingVertical,
+        textAutoResize: n.type === 'TEXT' ? n.textAutoResize : undefined,
         textRuns:
           n.type === 'TEXT'
             ? n.getStyledTextSegments(['fontName', 'fontSize', 'fills'])

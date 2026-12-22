@@ -584,6 +584,17 @@ export const frameNames = [
 ];
 
 export function ComponentGallery() {
+  return (
+    <Document>
+      <Page name="Strict DOM / Components">
+        <ComponentGalleryContents />
+      </Page>
+    </Document>
+  );
+}
+
+// Embed the cards without introducing document/page wrappers inside an Artboard.
+export function ComponentGalleryContents() {
   const contents = [
     <Gallery style={{ width: 392, padding: 0, boxSizing: 'border-box' }} />,
     <InputExamples />,
@@ -605,38 +616,36 @@ export function ComponentGallery() {
     'Error, success and transfer progress',
   ];
   return (
-    <Document>
-      <Page name="Strict DOM / Components">
-        {contents.map((content, i) => {
-          const theme = i === 2 ? dark : light;
-          return (
-            <Artboard
-              key={frameNames[i]}
-              name={frameNames[i]}
-              style={{
-                position: 'absolute',
-                left: (i % 3) * 480,
-                top: Math.floor(i / 3) * 700,
-                width: 440,
-                height: 660,
-                backgroundColor: theme.background,
-              }}
-            >
-              <html.div style={{ padding: 24, fontFamily: 'Arial', color: theme.text, gap: 22 }}>
-                <html.div style={{ gap: 8 }}>
-                  <html.h2 style={{ fontSize: 22, lineHeight: 28 }}>
-                    {frameNames[i].slice(5)}
-                  </html.h2>
-                  <html.p style={[styles.caption, { color: theme.muted }]}>
-                    {descriptions[i]}
-                  </html.p>
-                </html.div>
-                {content}
+    <>
+      {contents.map((content, i) => {
+        const theme = i === 2 ? dark : light;
+        return (
+          <Artboard
+            key={frameNames[i]}
+            name={frameNames[i]}
+            style={{
+              position: 'absolute',
+              left: (i % 3) * 480,
+              top: Math.floor(i / 3) * 700,
+              width: 440,
+              height: 660,
+              backgroundColor: theme.background,
+            }}
+          >
+            <html.div style={{ padding: 24, fontFamily: 'Arial', color: theme.text, gap: 22 }}>
+              <html.div style={{ gap: 8 }}>
+                <html.h2 style={{ fontSize: 22, lineHeight: 28 }}>
+                  {frameNames[i].slice(5)}
+                </html.h2>
+                <html.p style={[styles.caption, { color: theme.muted }]}>
+                  {descriptions[i]}
+                </html.p>
               </html.div>
-            </Artboard>
-          );
-        })}
-      </Page>
-    </Document>
+              {content}
+            </html.div>
+          </Artboard>
+        );
+      })}
+    </>
   );
 }

@@ -17,7 +17,12 @@ export function renderToJSON(
 export { StyleSheet } from './stylesheet';
 export * from './components';
 
-export type LiveRenderOptions = RenderToFigmaJSONOptions & { projectId: string; rootId: string };
+export type LiveRenderOptions = RenderToFigmaJSONOptions & {
+  projectId: string;
+  rootId: string;
+  /** Allow the running plugin to update text in place when the managed layout is unchanged. */
+  incrementalText?: boolean;
+};
 
 // Explicit native IDs are optional; anonymous nodes use positional reconciliation.
 export function renderToLiveJSON(element: React.ReactElement, options: LiveRenderOptions) {
@@ -53,5 +58,11 @@ export function renderToLiveJSON(element: React.ReactElement, options: LiveRende
     }
   };
   file.document.children[0].children.forEach((node, index) => assign(node, '$root', index));
-  return { schemaVersion: 1 as const, projectId: options.projectId, rootId: options.rootId, file };
+  return {
+    schemaVersion: 1 as const,
+    projectId: options.projectId,
+    rootId: options.rootId,
+    ...(options.incrementalText === true ? { incrementalText: true as const } : {}),
+    file,
+  };
 }

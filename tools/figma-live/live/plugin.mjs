@@ -5,10 +5,11 @@ let pending = null,
   lastSession = null,
   lastRevision = -1,
   inflight = null,
+  lastSnapshot = null,
   lastResult = null;
 figma.ui.onmessage = (message) => {
   if (message.type === 'focus' && lastResult) {
-    focus(lastResult);
+    focus(lastResult, message.renderId);
     return;
   }
   if (message.type !== 'snapshot') return;
@@ -28,12 +29,14 @@ async function drain() {
     pending = null;
     inflight = snapshot;
     try {
-      const result = await reconcile(figma, snapshot);
+      const result = await reconcile(figma, snapshot, { snapshot: lastSnapshot, result: lastResult });
       lastSession = snapshot.sessionId;
       lastRevision = snapshot.revision;
+      lastSnapshot = snapshot.incrementalText === true ? snapshot : null;
       lastResult = result;
       figma.ui.postMessage(result);
     } catch (error) {
+      lastSnapshot = null;
       figma.ui.postMessage({
         type: 'error',
         revision: snapshot.revision,
@@ -46,8 +49,10 @@ async function drain() {
   running = false;
 }
 
-async function focus(result) {
-  const top = result.readback.filter((node) => node.parentId === result.rootNodeId);
+async function focus(result, renderId) {
+  const top = result.readback.filter((node) => renderId
+    ? node.renderId === renderId
+    : node.parentId === result.rootNodeId);
   const nodes = (await Promise.all(top.map((node) => figma.getNodeByIdAsync(node.id)))).filter(
     Boolean,
   );

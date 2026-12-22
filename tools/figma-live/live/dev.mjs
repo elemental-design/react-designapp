@@ -149,6 +149,7 @@ async function render() {
   }
 }
 const ctx = await context({
+  ...(process.env.FIGMA_TSCONFIG && { tsconfig: resolve(process.env.FIGMA_TSCONFIG) }),
   entryPoints: [entry],
   bundle: true,
   packages: 'external',

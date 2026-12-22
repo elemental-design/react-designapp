@@ -20,6 +20,8 @@ const TEXT_KEYS = [
 const pick = (s: Style): Style =>
   Object.fromEntries(TEXT_KEYS.filter((k) => s[k] != null).map((k) => [k, s[k]]));
 const name = (tag: string, props: any) => props['aria-label'] || props.id || tag;
+// Names are presentation; authored identity must reach the serializer separately.
+const identity = (props: any) => ({ id: props.id, nativeID: props.nativeID, renderId: props.renderId });
 
 function createView(tag: string, defaults: Style) {
   const C = (props: any) => {
@@ -61,7 +63,7 @@ function createView(tag: string, defaults: Style) {
     TEXT_KEYS.forEach((key) => delete viewStyle[key]);
     return (
       <TextCtx.Provider value={textStyle}>
-        <View name={name(tag, props)} style={viewStyle}>
+        <View {...identity(props)} name={name(tag, props)} style={viewStyle}>
           {kids}
         </View>
       </TextCtx.Provider>
@@ -80,7 +82,7 @@ function createText(tag: string, defaults: Style) {
     const merged = { ...inherited, ...style };
     return (
       <TextCtx.Provider value={pick(merged)}>
-        <Text name={name(tag, props)} style={merged}>
+        <Text {...identity(props)} name={name(tag, props)} style={merged}>
           {tag === 'br' ? '\n' : props.children}
         </Text>
       </TextCtx.Provider>
@@ -101,6 +103,7 @@ const Img = (props: any) => {
     ({ fill: 'stretch', cover: 'cover', contain: 'contain' } as Style)[objectFit] || 'stretch';
   return (
     <Image
+      {...identity(props)}
       name={props.alt || name('img', props)}
       source={{ uri: props.src }}
       resizeMode={resizeMode}
@@ -122,7 +125,7 @@ function createInput(tag: string) {
     const textStyle = { ...inherited, ...pick(style) };
     TEXT_KEYS.forEach((key) => delete style[key]);
     return (
-      <View name={name(tag, props)} style={{ flexDirection: 'column', ...style }}>
+      <View {...identity(props)} name={name(tag, props)} style={{ flexDirection: 'column', ...style }}>
         <Text name={`${tag} value`} style={textStyle}>
           {String(value)}
         </Text>

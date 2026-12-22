@@ -61,10 +61,12 @@ The exporter adds provenance only when supplied, so ordinary JSON output without
 
 ## Current limits
 
-- One exported page per managed root; native auto layout is rejected. Yoga's computed positions remain authoritative.
+- One exported page per managed root. Positioned Yoga layout remains the default; native auto layout is available through explicit `liveLayout` metadata (below).
 - Reload happens on source save. React state resets between renders; this is not state-preserving Fast Refresh.
 - This is one-way source → canvas synchronization. Managed properties overwrite manual edits on the next snapshot. Foreign nodes are retained, including descendants moved out of removed managed containers. Bidirectional conflict handling is deferred.
 - Figma fonts are resolved by family/weight/italic. Missing fonts produce an explicit Inter Regular fallback diagnostic. Node-side text measurement is approximate, so typography can differ from native Figma metrics.
+- For each layer being edited, the renderer collects fonts from existing text, replacement text and mixed-style runs. It loads each family and style once per revision, in parallel, before editing the canvas. A font load failure leaves the prior revision in place. The next save retries the load.
+- Pass `incrementalText: true` to `renderToLiveJSON` to opt into text-only updates in a running plugin. The plugin keeps the previous successful snapshot in memory. It writes the changed text layers when the non-text declarations, managed tree and prior text still match, then reads back all layers. Native auto layout handles reflow. Unrelated manual styling is left alone until a full render. The acknowledgement reports `textUpdates` as a count or `null` for a full render. A new session, structural edit, font fallback or recovery from a failed apply forces a full render.
 - SVG geometry changes replace the SVG root and acknowledge the new native ID. Unchanged SVG preserves its native ID. Component/instance semantics and arbitrary REST node types are outside this export schema.
 - Plugin application is serialized with latest queued revision coalescing, but native mutations are not atomic. A property failure reports an error; metadata enables recovery on the next snapshot/reconnect.
 - TSX and bundled local dependencies are watched. External npm/workspace packages are consumed from their built output; rebuilding those packages is a separate step. `.figma-live/` output is ignored.
@@ -107,3 +109,56 @@ Identity update validation: eight targeted Figma suites passed (15 tests), cover
 ## Multiple Artboards
 
 A Fragment containing sibling Artboards is rendered as an implicit page; all siblings are preserved. Yoga arranges ordinary siblings vertically, while explicit Page/document content retains its own supplied positioning. Containers whose children are all absolute-positioned need explicit width/height because those children do not contribute to Yoga intrinsic sizing.
+
+## Opt-in native stack layout
+
+The live importer reads optional `liveLayout` metadata on projected nodes. Ordinary headless exports and unannotated nodes keep their Yoga positions.
+
+The [trail card](../../examples/strict-dom-figma/loom-live.tsx) uses a small [Loom-style binding for Strict DOM](../../examples/strict-dom-figma/loom-primitives.tsx) defined in this repo. It needs no separate Loom checkout. The binding renders `VStack` and `HStack` as `html.div` and `Text` as `html.span`. It records the layout props by authored `id`, then attaches them to the matching `renderId` in the live snapshot. This preserves the intended layout even when two nodes have the same measured size.
+
+After building the renderer and wrapper in [Start](#start), run the Strict DOM tests from the repository root to build and check the example without Figma Desktop.
+
+```sh
+pnpm --filter react-strict-dom-figma run test:unit
+```
+
+To try it with the live plugin, use the same setup as in [Start](#start) and pass the card as the entry point.
+
+```sh
+cd tools/figma-live
+npm run dev -- ../../examples/strict-dom-figma/loom-live.tsx
+```
+
+Change the default width in `renderTrailCard` from `320` to `240` and save. The header fills the available width, the badge hugs its label, and the description wraps as the card grows taller.
+
+The binding produces these layout settings for the header, title and description.
+
+```js
+header.liveLayout = {
+  mode: 'HORIZONTAL',
+  width: 'FILL', height: 'HUG',
+  gap: 8, padding: { top: 0, right: 0, bottom: 0, left: 0 },
+  primaryAlign: 'MIN', counterAlign: 'CENTER',
+};
+title.liveLayout = { width: 'HUG', height: 'HUG', textAutoResize: 'WIDTH_AND_HEIGHT' };
+description.liveLayout = { width: 'FILL', height: 'HUG', textAutoResize: 'HEIGHT' };
+```
+
+FILL requires an authored auto-layout parent; HUG requires a native auto-layout frame or text. Invalid metadata is rejected during validation before canvas mutation. The plugin configures parent layout before children, then restores sizing after `resize()`, which otherwise resets hug modes. Unannotated nodes keep fixed text bounds and positioned frames. Switching an annotated frame back to positioned layout resets its layout mode. Native text sizing measures actual fonts in Figma and can reflow ancestor stacks; it does not repair geometry in unannotated positioned ancestors.
+
+Readback now includes native layout mode, gap, padding, sizing and textAutoResize for live verification. The plugin's existing focus message optionally accepts a renderId from the managed root, enabling a close-up of one reference board without touching foreign content. Plugin-runtime changes require a rebuild/restart; source-save alone cannot update the installed importer.
+
+## Automatic plugin connection reliability
+
+`connectPlugin` accepts an optional already-selected `browser` and `page`, `pluginName`, and
+`onProgress` callback. Reusing the consumer's selected connection avoids switching desktop targets
+between document discovery and plugin launch. The helper focuses the design immediately before
+Quick Actions, reuses an open search, retries opening it, then fills `#token` and clicks `#connect`
+in the live plugin UI. An old HTTP probe is rejected before token entry. Consumers should still
+wait for the bridge's native `applied` acknowledgement before declaring startup successful.
+
+If the caller supplies the browser, it owns closing that CDP connection on failure. Otherwise the
+helper closes its own connection on failure, preserving existing calling conventions. The helper
+does not close Figma itself. Verified in Figma 126.10.13 from a closed plugin with the file-browser
+tab initially active; three focused launcher tests cover focus/token entry, already-open Quick
+Actions, and the old-probe diagnostic.

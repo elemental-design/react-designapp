@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Artboard, Text, View, Svg, Image, renderToLiveJSON } from 'react-figmaapp';
-import { ComponentGallery } from './showcase';
+import { ComponentGalleryContents } from './showcase';
 
 const version = 1;
 export default () =>
@@ -30,7 +30,7 @@ export default () =>
           name="Title"
           style={{ fontFamily: 'Inter', fontSize: 24, color: '#222222' }}
         >
-          {version === 1 ? 'Live Figma renderer' : 'Hot update applied'}
+          {version === 1 ? 'Live Figma renderer 12' : 'Hot update applied'}
         </Text>
         <View
           id="panel"
@@ -50,7 +50,13 @@ export default () =>
           source="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a42sAAAAASUVORK5CYII="
         />
       </Artboard>
-      <ComponentGallery />
+      <Artboard
+        id="component-gallery"
+        name="Component gallery"
+        style={{ width: 1400, height: 2060, backgroundColor: 'transparent' }}
+      >
+        <ComponentGalleryContents />
+      </Artboard>
     </>,
     { projectId: 'react-designapp-example', rootId: 'live-card' },
   );

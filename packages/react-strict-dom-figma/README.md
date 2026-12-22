@@ -46,6 +46,9 @@ nodes, text styles and measured bounds.
 ## Supported behavior and limits
 
 - View tags become `View`; text tags become `Text`; `img` becomes `Image`.
+  Authored `id`, `nativeID` and legacy `renderId` reach the serializer, which
+  prefers them in that order. Names are separate; anonymous control children
+  do not acquire durable IDs automatically.
   `input` and `textarea` display static values, defaults or placeholders.
   Password values are masked; hidden elements are omitted.
 - Nested arrays and falsy style entries are supported. Logical padding/margin

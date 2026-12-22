@@ -9,6 +9,16 @@ import {
   renderToLiveJSON,
 } from '../../../src/figma';
 const options = { projectId: 'test', rootId: 'root' };
+it('opts into incremental text updates only on the live envelope', () => {
+  const element = <Text>Headline</Text>;
+  const first = renderToLiveJSON(element, options);
+  const enabled = renderToLiveJSON(element, { ...options, incrementalText: true });
+  expect(first).not.toHaveProperty('incrementalText');
+  expect(enabled.incrementalText).toBe(true);
+  expect(enabled.file).not.toHaveProperty('incrementalText');
+  expect(enabled.file.document).toEqual(first.file.document);
+});
+
 it('assigns deterministic anonymous IDs only to live snapshots', () => {
   const element = (
     <Artboard style={{ width: 100, height: 100 }}>
